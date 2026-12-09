@@ -2,6 +2,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { focusFormField } from "@/lib/form-feedback";
 import { readApiResponse } from "@/lib/read-api-response";
 import { BoneyardSkeleton, TableSkeleton } from "@/features/admin-panel/components/LoadingSkeletons";
@@ -15,6 +16,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 
 type Booking = { id: string; name: string; phone: string; date: string; time: string; partySize: number; source: string; status: string };
+type StatusAction = "confirmed" | "cancelled" | "no_show";
+const statusDone: Record<StatusAction, string> = { confirmed: "confirmed", cancelled: "cancelled", no_show: "marked as no-show" };
 
 export function AdminBookingManager({ tenant }: { tenant: string }) {
   const queryClient = useQueryClient();
@@ -40,6 +43,38 @@ export function AdminBookingManager({ tenant }: { tenant: string }) {
       queryClient.invalidateQueries({ queryKey: ["dashboard-trends", tenant] }),
     ]),
   });
+
+  const statusMutation = useMutation({
+    mutationFn: async ({ id, status }: { booking: Booking; id: string; status: StatusAction }) => {
+      const response = await fetch(`/api/admin/bookings/${encodeURIComponent(id)}/status`, { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ tenant, status }) });
+      const result = await readApiResponse<Booking>(response);
+      if (!result.success) throw new Error(result.errormsg);
+      return result.data;
+    },
+    onSuccess: (_data, { booking, status }) => {
+      toast.success(`${booking.name}'s booking ${statusDone[status]}.`);
+      return Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["admin-bookings", tenant] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-today", tenant] }),
+        queryClient.invalidateQueries({ queryKey: ["dashboard-trends", tenant] }),
+      ]);
+    },
+    onError: (error) => toast.error(error.message || "We could not update this booking. Please try again."),
+  });
+
+  function changeStatus(booking: Booking, status: StatusAction) {
+    if (status === "cancelled" && !window.confirm(`Cancel ${booking.name}'s booking for ${booking.partySize} on ${booking.date} at ${booking.time}? If they gave an email address, they will be told it was cancelled.`)) return;
+    statusMutation.mutate({ booking, id: booking.id, status });
+  }
+
+  function statusActions(booking: Booking) {
+    const busy = statusMutation.isPending && statusMutation.variables?.id === booking.id;
+    const pendingStatus = busy ? statusMutation.variables?.status : undefined;
+    const action = (status: StatusAction, label: string, variant: "default" | "outline" | "destructive") => <Button key={status} type="button" variant={variant} disabled={busy} onClick={() => changeStatus(booking, status)} aria-label={`${label}: ${booking.name}, ${booking.date} ${booking.time}`}>{pendingStatus === status ? <LoadingSpinner label="Saving…" /> : label}</Button>;
+    if (booking.status === "pending") return [action("confirmed", "Confirm", "default"), action("cancelled", "Cancel", "destructive")];
+    if (booking.status === "confirmed") return [action("no_show", "No-show", "outline"), action("cancelled", "Cancel", "destructive")];
+    return [action("confirmed", "Restore", "outline")];
+  }
 
   async function submit(formData: FormData, form: HTMLFormElement) {
     try {
@@ -76,9 +111,9 @@ export function AdminBookingManager({ tenant }: { tenant: string }) {
       {bookingsQuery.isError && <p role="alert">We could not load bookings. Refresh the page to try again.</p>}
       <BoneyardSkeleton name="booking-table" loading={bookingsQuery.isLoading} fallback={<TableSkeleton columns={7} rows={5} label="Loading bookings" />} fixture={<TableSkeleton columns={7} rows={5} label="Loading bookings" />}>
       <div className="overflow-x-auto">
-        <Table><TableHeader><TableRow>{["Date", "Time", "Name", "Phone", "Party", "Source", "Status"].map((label) => <TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
-          <TableBody>{bookingsQuery.data?.map((booking) => <TableRow key={booking.id}><TableCell>{booking.date}</TableCell><TableCell>{booking.time}</TableCell><TableCell>{booking.name}</TableCell><TableCell>{booking.phone}</TableCell><TableCell>{booking.partySize}</TableCell><TableCell><Badge variant="secondary">{booking.source.replaceAll("_", " ")}</Badge></TableCell><TableCell><Badge variant={booking.status === "pending" ? "outline" : booking.status === "cancelled" || booking.status === "no_show" ? "destructive" : "default"}>{booking.status === "no_show" ? "No-show" : booking.status.charAt(0).toUpperCase() + booking.status.slice(1)}</Badge></TableCell></TableRow>)}
-            {bookingsQuery.data?.length === 0 && <TableRow><TableCell colSpan={7} className="h-32 text-center text-muted-foreground">No bookings yet — share your booking link or add one above.</TableCell></TableRow>}
+        <Table><TableHeader><TableRow>{["Date", "Time", "Name", "Phone", "Party", "Source", "Status", "Actions"].map((label) => <TableHead key={label}>{label}</TableHead>)}</TableRow></TableHeader>
+          <TableBody>{bookingsQuery.data?.map((booking) => <TableRow key={booking.id}><TableCell>{booking.date}</TableCell><TableCell>{booking.time}</TableCell><TableCell>{booking.name}</TableCell><TableCell>{booking.phone}</TableCell><TableCell>{booking.partySize}</TableCell><TableCell><Badge variant="secondary">{booking.source.replaceAll("_", " ")}</Badge></TableCell><TableCell><Badge variant={booking.status === "pending" ? "outline" : booking.status === "cancelled" || booking.status === "no_show" ? "destructive" : "default"}>{booking.status === "no_show" ? "No-show" : booking.status.charAt(0).toUpperCase() + booking.status.slice(1)}</Badge></TableCell><TableCell><div className="flex gap-2">{statusActions(booking)}</div></TableCell></TableRow>)}
+            {bookingsQuery.data?.length === 0 && <TableRow><TableCell colSpan={8} className="h-32 text-center text-muted-foreground">No bookings yet — share your booking link or add one above.</TableCell></TableRow>}
           </TableBody>
         </Table>
       </div>
