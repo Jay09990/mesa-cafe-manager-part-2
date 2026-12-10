@@ -33,6 +33,7 @@ export async function GET(request: Request) {
   const source = url.searchParams.get("source");
   const from = url.searchParams.get("from");
   const to = url.searchParams.get("to");
+  const direction = url.searchParams.get("order") === "desc" ? "desc" : "asc";
   const bookings = await prisma.booking.findMany({
     where: {
       tenantId: access.tenantId,
@@ -41,7 +42,7 @@ export async function GET(request: Request) {
       ...(source ? { source } : {}),
       ...(from || to ? { date: { ...(from ? { gte: from } : {}), ...(to ? { lte: to } : {}) } } : {}),
     },
-    orderBy: [{ date: "asc" }, { time: "asc" }],
+    orderBy: [{ date: direction }, { time: direction }],
     skip: (page - 1) * limit,
     take: limit,
   });
